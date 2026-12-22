@@ -111,6 +111,15 @@ dotnet test tests/NReader.Tests
 
 The tests cover saving and loading the history, including damaged and locked files. They use a temporary folder, never your real history.
 
+There is also a click-through test. It starts the built program with made-up messages and works through the tray icon, the list and every menu, checking each step:
+
+```powershell
+dotnet build -c Release
+.\tests\click-through\click-through.ps1
+```
+
+It opens the list and menus on your screen for about half a minute and moves the mouse pointer for a moment, so leave the mouse alone while it runs. Over remote desktop, keep its window open: with nothing to point at, the right-click checks are skipped.
+
 To look at the window without touching your real notifications, run the built `nreader.exe` with one of these:
 
 | Option | What it does |
