@@ -47,12 +47,13 @@ public sealed class NotificationEntry
 
 internal static class AppPaths
 {
-    public static readonly string DataDir =
+    /// <summary>Where the history, the settings and the log are kept. The tests point this at a temporary folder.</summary>
+    public static string DataDir { get; set; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NReader");
 
-    public static readonly string HistoryFile = Path.Combine(DataDir, "history.dat");
-    public static readonly string SettingsFile = Path.Combine(DataDir, "settings.json");
-    public static readonly string LogFile = Path.Combine(DataDir, "nreader.log");
+    public static string HistoryFile => Path.Combine(DataDir, "history.dat");
+    public static string SettingsFile => Path.Combine(DataDir, "settings.json");
+    public static string LogFile => Path.Combine(DataDir, "nreader.log");
 }
 
 /// <summary>The few things a user can tune by hand in settings.json.</summary>
@@ -67,7 +68,7 @@ public sealed class Settings
     public int MaxEntries { get; set; } = 5000;
 
     /// <summary>Apps the user chose not to record: app id to display name.</summary>
-    public Dictionary<string, string> MutedApps { get; set; } = new();
+    public Dictionary<string, string> MutedApps { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     [JsonIgnore]
     public bool InMemoryOnly { get; set; }
@@ -80,17 +81,27 @@ public sealed class Settings
             settings = File.Exists(AppPaths.SettingsFile)
                 ? JsonSerializer.Deserialize<Settings>(File.ReadAllText(AppPaths.SettingsFile)) ?? new Settings()
                 : new Settings();
+            settings.Tidy();
         }
         catch (Exception ex)
         {
             Log.Error("Could not read settings.json, using defaults", ex);
             settings = new Settings();
         }
-
-        settings.RetentionDays = Math.Clamp(settings.RetentionDays, 1, 3650);
-        settings.MaxEntries = Math.Clamp(settings.MaxEntries, 50, 100_000);
-        settings.MutedApps = new Dictionary<string, string>(settings.MutedApps ?? new(), StringComparer.OrdinalIgnoreCase);
         return settings;
+    }
+
+    /// <summary>Brings values typed by hand back into a sensible range.</summary>
+    private void Tidy()
+    {
+        RetentionDays = Math.Clamp(RetentionDays, 1, 3650);
+        MaxEntries = Math.Clamp(MaxEntries, 50, 100_000);
+
+        // App ids are compared without regard to case. Copied one at a time, so that two entries
+        // differing only by case merge into one instead of being an error.
+        var muted = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (appId, name) in MutedApps ?? new()) muted[appId] = name ?? "";
+        MutedApps = muted;
     }
 
     public void Save()

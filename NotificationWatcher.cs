@@ -43,6 +43,12 @@ public sealed class NotificationWatcher
 
     private static readonly TimeSpan RetryAfterError = TimeSpan.FromSeconds(5);
 
+    /// <summary>How long Windows gets to answer before the question is given up and asked again.</summary>
+    private static readonly TimeSpan AnswerTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>The same for the access request, which can be waiting on the user.</summary>
+    private static readonly TimeSpan AccessTimeout = TimeSpan.FromMinutes(5);
+
     private static readonly string DatabasePath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         @"Microsoft\Windows\Notifications\wpndatabase.db");
@@ -59,7 +65,23 @@ public sealed class NotificationWatcher
     /// <summary>Raised on a background thread.</summary>
     public event Action<WatcherState>? StateChanged;
 
-    public void Start() => Task.Run(() => LoopAsync(_stop.Token));
+    public void Start() => Task.Run(async () =>
+    {
+        // Nothing should be able to end the watching for good while the program keeps running.
+        while (!_stop.IsCancellationRequested)
+        {
+            try
+            {
+                await LoopAsync(_stop.Token);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("The notification watcher stopped and is being restarted", ex);
+                SetState(WatcherState.Failed);
+                try { await Task.Delay(RetryAfterError, _stop.Token); } catch (OperationCanceledException) { }
+            }
+        }
+    });
 
     public void Stop() => _stop.Cancel();
 
@@ -113,7 +135,7 @@ public sealed class NotificationWatcher
 
                     var access = listener.GetAccessStatus();
                     if (access != UserNotificationListenerAccessStatus.Allowed)
-                        access = await listener.RequestAccessAsync();
+                        access = await listener.RequestAccessAsync().AsTask().WaitAsync(AccessTimeout, stop);
 
                     if (access != UserNotificationListenerAccessStatus.Allowed)
                     {
@@ -123,7 +145,7 @@ public sealed class NotificationWatcher
                     }
                     else
                     {
-                        var current = await listener.GetNotificationsAsync(NotificationKinds.Toast);
+                        var current = await listener.GetNotificationsAsync(NotificationKinds.Toast).AsTask().WaitAsync(AnswerTimeout, stop);
 
                         var next = new Dictionary<(uint, long), string>(current.Count);
                         List<NotificationEntry>? fresh = null;
@@ -163,12 +185,14 @@ public sealed class NotificationWatcher
                             Polled?.Invoke(fresh ?? (IReadOnlyList<NotificationEntry>)Array.Empty<NotificationEntry>(), new HashSet<string>(live.Values));
                     }
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (stop.IsCancellationRequested)
                 {
                     break;
                 }
                 catch (Exception ex)
                 {
+                    // This also catches Windows cancelling a question or never answering it. Those
+                    // must lead to another try, not to the end of the loop.
                     // Log each distinct failure once, not on every attempt.
                     string error = $"{ex.GetType().Name}: {ex.Message}";
                     if (error != lastError)

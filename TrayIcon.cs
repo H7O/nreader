@@ -20,6 +20,10 @@ internal sealed class TrayIcon : IDisposable
 
     public TrayIcon()
     {
+        _icon.MouseDown += (_, e) =>
+        {
+            if (e.Button == WinForms.MouseButtons.Left) LeftDown?.Invoke();
+        };
         _icon.MouseClick += (_, e) =>
         {
             if (e.Button == WinForms.MouseButtons.Left) LeftClick?.Invoke();
@@ -27,13 +31,16 @@ internal sealed class TrayIcon : IDisposable
         };
     }
 
+    /// <summary>The left button went down on the icon. The click itself follows when it is let go.</summary>
+    public event Action? LeftDown;
+
     public event Action? LeftClick;
 
     public event Action? RightClick;
 
     public void Update(int newCount)
     {
-        int size = (int)Math.Round(16 * Native.GetDpiForSystem() / 96.0);
+        int size = (int)Math.Round(16 * Native.PrimaryDpi() / 96.0);
         using var bitmap = Render(size, newCount > 0, Theme.TaskbarIsLight);
 
         IntPtr handle = bitmap.GetHicon();

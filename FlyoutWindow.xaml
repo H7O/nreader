@@ -33,15 +33,16 @@
                 </Border>
             </StackPanel>
             <Button x:Name="MoreButton" Style="{StaticResource IconButton}" Content="&#xE712;"
-                    HorizontalAlignment="Right" ToolTip="More" Click="More_Click" />
+                    HorizontalAlignment="Right" ToolTip="More" AutomationProperties.Name="More" Click="More_Click" />
         </Grid>
 
         <!-- Search -->
         <Grid Grid.Row="1" Margin="12,2,12,8">
-            <TextBox x:Name="SearchBox" Style="{StaticResource SearchBox}" Tag="Search" TextChanged="Search_TextChanged" />
+            <TextBox x:Name="SearchBox" Style="{StaticResource SearchBox}" Tag="Search" AutomationProperties.Name="Search"
+                     TextChanged="Search_TextChanged" />
             <Button x:Name="ClearSearch" Style="{StaticResource IconButton}" Content="&#xE711;" FontSize="10"
                     Width="26" Height="26" Margin="0,0,3,0" HorizontalAlignment="Right"
-                    ToolTip="Clear search" Visibility="Collapsed" Click="ClearSearch_Click" />
+                    ToolTip="Clear search" AutomationProperties.Name="Clear search" Visibility="Collapsed" Click="ClearSearch_Click" />
         </Grid>
 
         <!-- One chip per app. Scrolls sideways with the mouse wheel when they do not all fit. -->
@@ -57,7 +58,8 @@
                 <ItemsControl.ItemTemplate>
                     <DataTemplate DataType="{x:Type local:AppChip}">
                         <RadioButton GroupName="AppChips" Style="{StaticResource Chip}" Margin="0,0,6,0"
-                                     IsChecked="{Binding IsSelected, Mode=OneTime}" Click="Chip_Click">
+                                     AutomationProperties.Name="{Binding SpokenName}"
+                                     IsChecked="{Binding IsSelected, Mode=OneTime}" Checked="Chip_Checked">
                             <StackPanel Orientation="Horizontal">
                                 <Image x:Name="ChipIcon" Source="{Binding App.Icon}" Width="14" Height="14" Margin="0,1,6,0"
                                        RenderOptions.BitmapScalingMode="HighQuality" />
@@ -91,6 +93,7 @@
         <Grid Grid.Row="4">
             <!-- A ListBox does not inherit the window's text colour, so it is set again here. -->
             <ListBox x:Name="List" Background="Transparent" BorderThickness="0" Foreground="{DynamicResource Text}"
+                     AutomationProperties.Name="Notifications"
                      VirtualizingPanel.IsVirtualizing="True"
                      VirtualizingPanel.VirtualizationMode="Recycling"
                      VirtualizingPanel.ScrollUnit="Pixel"

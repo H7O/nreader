@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -36,7 +37,8 @@ internal sealed class Options
                 case "--exit": options.Exit = true; break;
                 case "--demo": options.Demo = true; break;
                 case "--screenshot" when i + 1 < args.Length:
-                    options.Screenshot = args[++i];
+                    // Made absolute now, because the program moves to its own folder once it starts.
+                    options.Screenshot = Path.GetFullPath(args[++i]);
                     options.Demo = true;
                     break;
                 case "--theme" when i + 1 < args.Length:
@@ -77,15 +79,39 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        AppDomain.CurrentDomain.UnhandledException += (_, args) => Log.Error("Fatal error", args.ExceptionObject as Exception);
 
+        var options = Options.Parse(e.Args);
+        try
+        {
+            Start(options);
+        }
+        catch (Exception ex)
+        {
+            // A program that got only halfway would sit there with no icon and no window, and still
+            // make every later start hand over to it. Say what happened and stop instead.
+            Log.Error("Could not start", ex);
+            if (options.Screenshot == null)
+            {
+                MessageBox.Show($"NReader could not start.\n\n{ex.Message}\n\nThe details are in {AppPaths.LogFile}",
+                    "NReader", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            Shutdown(1);
+            return;
+        }
+
+        // Once it is up, a problem with one click or one notification is logged and the program carries on.
         DispatcherUnhandledException += (_, args) =>
         {
             Log.Error("Unexpected error", args.Exception);
             args.Handled = true;
         };
-        AppDomain.CurrentDomain.UnhandledException += (_, args) => Log.Error("Fatal error", args.ExceptionObject as Exception);
+    }
 
-        var options = Options.Parse(e.Args);
+    private void Start(Options options)
+    {
+        // Wherever it was started from, do not keep that folder in use for as long as the program runs.
+        try { Directory.SetCurrentDirectory(AppContext.BaseDirectory); } catch { }
 
         // The demo never touches the tray copy or its data, so it can run alongside it.
         if (!options.Demo && !BecomeTheOnlyInstance(options))
@@ -109,6 +135,7 @@ public partial class App : Application
 
         _apps = new AppDirectory(Dispatcher);
         _flyout = new FlyoutWindow(this);
+        _flyout.SetNotSaving(!_store.CanSave);
 
         if (options.Screenshot != null)
         {
@@ -117,6 +144,7 @@ public partial class App : Application
         }
 
         _tray = new TrayIcon();
+        _tray.LeftDown += () => _flyout.NoteTrayPress();
         _tray.LeftClick += () => _flyout.Toggle();
         _tray.RightClick += ShowTrayMenu;
         _store.Changed += _ => RefreshTray();
@@ -251,7 +279,7 @@ public partial class App : Application
             menu.Items.Add(new Separator());
         }
 
-        var clear = NewMenuItem("Clear all", () => Store.Clear());
+        var clear = NewMenuItem("Clear all…", ConfirmClearAll);
         clear.IsEnabled = Store.Entries.Count > 0;
         menu.Items.Add(clear);
 
@@ -273,6 +301,18 @@ public partial class App : Application
         menu.Items.Add(new Separator());
         menu.Items.Add(NewMenuItem("Exit", ExitApp));
         return menu;
+    }
+
+    /// <summary>"Clear all" throws away up to a month of messages, so it asks first.</summary>
+    private void ConfirmClearAll()
+    {
+        int count = Store.Entries.Count;
+        if (_flyout == null || count == 0) return;
+
+        // Asked over the open list, so it is plain what is about to go.
+        _flyout.ShowFlyout();
+        string question = count == 1 ? "Delete the 1 saved notification?" : $"Delete all {count} saved notifications?";
+        if (_flyout.Confirm(question + "\n\nThis cannot be undone.")) Store.Clear();
     }
 
     private void ShowTrayMenu()

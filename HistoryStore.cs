@@ -34,6 +34,7 @@ public sealed class HistoryStore
     private readonly Settings _settings;
     private readonly string? _path;
     private readonly DispatcherTimer _saveTimer;
+    private string? _lastSaveError;
 
     private List<NotificationEntry> _entries = new();
     private readonly HashSet<string> _keys = new();
@@ -55,7 +56,16 @@ public sealed class HistoryStore
 
     public int NewCount { get; private set; }
 
+    /// <summary>
+    /// False when the saved history could not be read and could not be moved out of the way either.
+    /// Nothing is written then, so a file that may be perfectly good is never replaced by a shorter one.
+    /// </summary>
+    public bool CanSave { get; private set; } = true;
+
     public event Action<StoreChange>? Changed;
+
+    /// <summary>The save before the latest one. It is what gets loaded if the latest turns out damaged.</summary>
+    private string BackupPath => _path + ".bak";
 
     /// <summary>Opens the saved history, or starts an empty one if there is none yet.</summary>
     public static HistoryStore Open(Settings settings, string path)
@@ -77,25 +87,69 @@ public sealed class HistoryStore
 
     private void Load()
     {
-        if (_path == null || !File.Exists(_path)) return;
+        if (_path == null) return;
+
+        if (File.Exists(_path))
+        {
+            if (TryRead(_path)) return;
+
+            // Never write over a file that could not be read. It gets another name first. If even that
+            // fails (something else has it open), it is left alone and nothing is saved this session.
+            try
+            {
+                File.Move(_path, $"{_path}.{DateTime.Now:yyyyMMdd-HHmmss}.bad");
+            }
+            catch (Exception ex)
+            {
+                CanSave = false;
+                Log.Error("Could not set the unreadable history aside, so nothing will be saved until NReader is restarted", ex);
+            }
+        }
+
+        if (File.Exists(BackupPath) && TryRead(BackupPath))
+            Log.Info("Loaded the previous save of the history, because the latest one was missing or unreadable");
+    }
+
+    private bool TryRead(string path)
+    {
         try
         {
-            byte[] json = ProtectedData.Unprotect(File.ReadAllBytes(_path), Entropy, DataProtectionScope.CurrentUser);
+            byte[] json = ProtectedData.Unprotect(ReadPatiently(path), Entropy, DataProtectionScope.CurrentUser);
             var model = JsonSerializer.Deserialize<FileModel>(json) ?? new FileModel();
-            _entries = model.Entries.OrderByDescending(e => e.Time).ToList();
+
+            _entries = (model.Entries ?? new()).Where(e => e != null).OrderByDescending(e => e.Time).ToList();
+            _keys.Clear();
+            _ignored.Clear();
             foreach (var entry in _entries) _keys.Add(entry.Key);
-            foreach (var key in model.Ignored) _ignored.Add(key);
+            foreach (var key in model.Ignored ?? new()) _ignored.Add(key);
             Prune();
             Recount();
+            return true;
         }
         catch (Exception ex)
         {
-            // Keep the unreadable file aside instead of overwriting it, then start fresh.
-            Log.Error("Could not read the saved history, starting empty", ex);
-            try { File.Move(_path, _path + ".bad", overwrite: true); } catch { }
+            Log.Error($"Could not read {Path.GetFileName(path)}", ex);
             _entries = new();
             _keys.Clear();
             _ignored.Clear();
+            NewCount = 0;
+            return false;
+        }
+    }
+
+    /// <summary>A virus scanner or backup tool can hold the file for a moment at sign-in. Wait for it instead of giving up.</summary>
+    private static byte[] ReadPatiently(string path)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return File.ReadAllBytes(path);
+            }
+            catch (IOException) when (attempt < 6)
+            {
+                Thread.Sleep(250);
+            }
         }
     }
 
@@ -192,20 +246,39 @@ public sealed class HistoryStore
     {
         if (!_saveTimer.IsEnabled || _path == null) return;
         _saveTimer.Stop();
+        if (!CanSave) return;
+
         try
         {
             var model = new FileModel { Entries = _entries, Ignored = _ignored.ToList() };
             byte[] blob = ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(model), Entropy, DataProtectionScope.CurrentUser);
 
-            // Write beside the real file and swap, so a crash mid-write cannot leave half a file.
+            // Write beside the real file, make sure it has reached the disk, and only then swap.
+            // A crash or power cut at any point leaves either the old file or the new one, never half of one.
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
             string temp = _path + ".tmp";
-            File.WriteAllBytes(temp, blob);
-            File.Move(temp, _path, overwrite: true);
+            using (var file = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                file.Write(blob);
+                file.Flush(flushToDisk: true);
+            }
+
+            // The swap keeps the file it replaces as the backup.
+            if (File.Exists(_path)) File.Replace(temp, _path, BackupPath, ignoreMetadataErrors: true);
+            else File.Move(temp, _path);
+
+            _lastSaveError = null;
         }
         catch (Exception ex)
         {
-            Log.Error("Could not save the history", ex);
+            // Try again in a moment, and write each distinct reason to the log only once.
+            string error = $"{ex.GetType().Name}: {ex.Message}";
+            if (error != _lastSaveError)
+            {
+                Log.Error("Could not save the history", ex);
+                _lastSaveError = error;
+            }
+            _saveTimer.Start();
         }
     }
 }

@@ -16,6 +16,9 @@ public sealed class DateHeaderRow(string text)
 {
     public string Text { get; } = text;
     public bool IsHeader => true;
+
+    /// <summary>What a screen reader says for this row. Without it, it would read out the class name.</summary>
+    public override string ToString() => Text;
 }
 
 /// <summary>One notification in the list, with its text prepared for display.</summary>
@@ -39,6 +42,10 @@ public sealed class EntryRow(NotificationEntry entry, AppVisual app)
 
     public FlowDirection TitleFlow => TextDirection.Of(Title);
     public FlowDirection BodyFlow => TextDirection.Of(Body);
+
+    /// <summary>What a screen reader says for this row. Without it, it would read out the class name.</summary>
+    public override string ToString() =>
+        string.Join(", ", new[] { Entry.IsNew ? "New" : "", App.Name, Title, Body.Replace('\n', ' '), TimeText }.Where(part => part.Length > 0));
 }
 
 /// <summary>One filter chip above the list. A null app id is the "All" chip.</summary>
@@ -49,6 +56,9 @@ public sealed class AppChip(string? appId, string label, AppVisual? app, bool is
     public AppVisual? App { get; } = app;
     public bool IsSelected { get; } = isSelected;
     public string NewText { get; } = newCount > 0 ? newCount.ToString(CultureInfo.CurrentCulture) : "";
+
+    /// <summary>What a screen reader says for this chip.</summary>
+    public string SpokenName { get; } = newCount > 0 ? $"{label}, {newCount} new" : label;
 }
 
 /// <summary>
@@ -81,6 +91,31 @@ internal static class TextDirection
           or (>= 0x1E800 and <= 0x1EFFF);
 }
 
+internal static class RowSelection
+{
+    /// <summary>
+    /// After messages were removed, picks the one the selection should move to: the selected one
+    /// if it is still there, otherwise the nearest one below it, otherwise the nearest one above.
+    /// </summary>
+    /// <param name="rows">The rows as they were before the removal.</param>
+    /// <param name="selected">The position that was selected in those rows.</param>
+    /// <param name="saved">Every message that still exists.</param>
+    public static NotificationEntry? Neighbour(IReadOnlyList<object>? rows, int selected, ISet<NotificationEntry> saved)
+    {
+        if (rows == null || selected < 0 || selected >= rows.Count) return null;
+
+        for (int i = selected; i < rows.Count; i++)
+        {
+            if (rows[i] is EntryRow row && saved.Contains(row.Entry)) return row.Entry;
+        }
+        for (int i = selected - 1; i >= 0; i--)
+        {
+            if (rows[i] is EntryRow row && saved.Contains(row.Entry)) return row.Entry;
+        }
+        return null;
+    }
+}
+
 public partial class FlyoutWindow : Window
 {
     private const double EdgeGap = 12;
@@ -89,8 +124,14 @@ public partial class FlyoutWindow : Window
     private readonly App _app;
     private ScrollViewer? _scroller;
     private string? _appFilter;
-    private DateTime _hiddenAtUtc = DateTime.MinValue;
+    // These times come from Environment.TickCount64, which keeps counting when the clock is changed.
+    private long _hiddenAtTick = long.MinValue / 2;
+    private long _pressClosedAtTick = long.MinValue / 2;
+
     private bool _captureMode;
+    private bool _keepOpen;
+    private WatcherState _watcherState = WatcherState.Starting;
+    private bool _notSaving;
 
     private readonly DispatcherTimer _focusWatch = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private IntPtr _foregroundAtShow;
@@ -126,6 +167,13 @@ public partial class FlyoutWindow : Window
     {
         base.OnDpiChanged(oldDpi, newDpi);
         ApplyTextMode();
+
+        // The window's size in pixels has just changed, so its corner has moved away from the
+        // screen's. Put it back once WPF has finished its own resizing for the new scale.
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (IsVisible && !_captureMode) Place();
+        });
     }
 
     private void ApplyWindowTheme()
@@ -146,7 +194,7 @@ public partial class FlyoutWindow : Window
     protected override void OnDeactivated(EventArgs e)
     {
         base.OnDeactivated(e);
-        if (!_captureMode) HideFlyout();
+        if (!_captureMode && !_keepOpen) HideFlyout();
     }
 
     protected override void OnClosing(CancelEventArgs e)
@@ -162,6 +210,16 @@ public partial class FlyoutWindow : Window
 
     // ---- showing and hiding ----
 
+    /// <summary>
+    /// Called when the mouse button goes down on the tray icon. If the list was open, that press has
+    /// just taken the focus away and closed it, and the click that follows must not open it again.
+    /// </summary>
+    public void NoteTrayPress()
+    {
+        long now = Environment.TickCount64;
+        if (!IsVisible && now - _hiddenAtTick < 250) _pressClosedAtTick = now;
+    }
+
     public void Toggle()
     {
         if (IsVisible)
@@ -170,9 +228,12 @@ public partial class FlyoutWindow : Window
             return;
         }
 
-        // Clicking the tray icon while the list is open first takes focus away, which hides the list,
-        // and then delivers the click. Without this check that click would open it straight back up.
-        if ((DateTime.UtcNow - _hiddenAtUtc).TotalMilliseconds > 300) ShowFlyout();
+        // A press that closed the list is followed by its own click, however long the button was
+        // held. The second test covers a click whose press was never reported.
+        long now = Environment.TickCount64;
+        bool thisClickClosedIt = now - _pressClosedAtTick < 5000 || now - _hiddenAtTick < 300;
+        _pressClosedAtTick = long.MinValue / 2;
+        if (!thisClickClosedIt) ShowFlyout();
     }
 
     public void ShowFlyout()
@@ -187,10 +248,8 @@ public partial class FlyoutWindow : Window
         SearchBox.Text = "";
         Refresh();
 
-        var area = SystemParameters.WorkArea;
-        Height = Math.Min(MaxFlyoutHeight, area.Height - 2 * EdgeGap);
-        Left = area.Right - Width - EdgeGap;
-        Top = area.Bottom - Height - EdgeGap;
+        _pressClosedAtTick = long.MinValue / 2;
+        Place();
 
         Show();
         Activate();
@@ -206,8 +265,55 @@ public partial class FlyoutWindow : Window
         // Windows can refuse to hand focus over when the list was opened by something other than a
         // click on it. Then there is no "lost focus" moment to react to, so watch for the user
         // moving to another window instead.
+        WatchFocusIfNotFocused();
+    }
+
+    private void WatchFocusIfNotFocused()
+    {
         _foregroundAtShow = Native.GetForegroundWindow();
         if (_foregroundAtShow != new WindowInteropHelper(this).Handle) _focusWatch.Start();
+    }
+
+    /// <summary>Puts the list in the bottom-right corner of the main screen, just above the taskbar.</summary>
+    private void Place()
+    {
+        // The screen is measured in real pixels, straight from Windows, and converted with this
+        // window's own scale. WPF's SystemParameters.WorkArea keeps using the scale from when the
+        // program started, which puts the list off-screen once the display scale changes (docking
+        // a laptop, or a remote desktop session at another size).
+        new WindowInteropHelper(this).EnsureHandle();
+        double scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+        var pixels = Native.PrimaryWorkArea();
+        var area = pixels.Right > pixels.Left && scale > 0
+            ? new Rect(pixels.Left / scale, pixels.Top / scale, (pixels.Right - pixels.Left) / scale, (pixels.Bottom - pixels.Top) / scale)
+            : SystemParameters.WorkArea;
+
+        Height = Math.Min(MaxFlyoutHeight, area.Height - 2 * EdgeGap);
+        Left = area.Right - Width - EdgeGap;
+        Top = area.Bottom - Height - EdgeGap;
+    }
+
+    /// <summary>
+    /// Asks a yes/no question over the list. Without the flag, the list would close itself the
+    /// moment the question took the focus.
+    /// </summary>
+    internal bool Confirm(string question)
+    {
+        _keepOpen = true;
+        try
+        {
+            return MessageBox.Show(this, question, "NReader", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No)
+                   == MessageBoxResult.Yes;
+        }
+        finally
+        {
+            _keepOpen = false;
+            if (IsVisible)
+            {
+                Activate();
+                WatchFocusIfNotFocused();
+            }
+        }
     }
 
     private void WatchFocus()
@@ -231,7 +337,7 @@ public partial class FlyoutWindow : Window
         if (!IsVisible) return;
         _focusWatch.Stop();
         Hide();
-        _hiddenAtUtc = DateTime.UtcNow;
+        _hiddenAtTick = Environment.TickCount64;
         List.ItemsSource = null;
         _app.Store.MarkAllSeen();
         _app.TrimMemorySoon();
@@ -312,8 +418,14 @@ public partial class FlyoutWindow : Window
         }
 
         double offset = keepPosition && _scroller != null ? _scroller.VerticalOffset : 0;
-        int selected = keepPosition ? List.SelectedIndex : -1;
         bool listHadFocus = List.IsKeyboardFocusWithin;
+
+        // After a delete the selection moves to the message next to the deleted one. That message
+        // is remembered itself, not its position: positions shift when something has arrived since
+        // the rows were last built, and Delete pressed again would then hit the wrong message.
+        NotificationEntry? neighbour = keepPosition && List.SelectedIndex >= 0
+            ? RowSelection.Neighbour(List.ItemsSource as IReadOnlyList<object>, List.SelectedIndex, new HashSet<NotificationEntry>(_app.Store.Entries))
+            : null;
 
         string[] terms = SearchBox.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var rows = new List<object>();
@@ -335,7 +447,10 @@ public partial class FlyoutWindow : Window
         }
 
         List.ItemsSource = rows;
-        NewPill.Visibility = Visibility.Collapsed;
+
+        // The rows are up to date now, but the offer to jump to the new arrivals only goes away
+        // when the list is also back at the top, where they are.
+        if (!keepPosition) NewPill.Visibility = Visibility.Collapsed;
 
         bool filtered = terms.Length > 0 || _appFilter != null;
         Empty.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -358,16 +473,16 @@ public partial class FlyoutWindow : Window
             }
         }
 
-        // After a delete, move the selection to the neighbour so Delete can be pressed again.
-        if (selected >= 0 && rows.Count > 0)
+        if (neighbour != null)
         {
-            int index = Math.Min(selected, rows.Count - 1);
-            if (rows[index] is not EntryRow) index = index + 1 < rows.Count ? index + 1 : index - 1;
-            if (index >= 0 && rows[index] is EntryRow)
+            int index = rows.FindIndex(row => row is EntryRow candidate && ReferenceEquals(candidate.Entry, neighbour));
+            if (index >= 0)
             {
                 List.SelectedIndex = index;
                 if (listHadFocus)
                 {
+                    // Give it the keyboard as well, so Delete can be pressed again.
+                    List.ScrollIntoView(rows[index]);
                     List.UpdateLayout();
                     (List.ItemContainerGenerator.ContainerFromIndex(index) as ListBoxItem)?.Focus();
                 }
@@ -401,24 +516,37 @@ public partial class FlyoutWindow : Window
 
     public void SetWatcherState(WatcherState state)
     {
-        switch (state)
+        _watcherState = state;
+        UpdateBanner();
+    }
+
+    /// <summary>Set when the saved history could not be opened and is being left untouched.</summary>
+    public void SetNotSaving(bool notSaving)
+    {
+        _notSaving = notSaving;
+        UpdateBanner();
+    }
+
+    private void UpdateBanner()
+    {
+        string? text = _watcherState switch
         {
-            case WatcherState.Denied:
-                BannerText.Text = "Windows is not letting NReader read notifications, so nothing is being saved. " +
-                                  "Turn on notification access for desktop apps and it will start by itself.";
-                BannerButton.Visibility = Visibility.Visible;
-                Banner.Visibility = Visibility.Visible;
-                break;
-            case WatcherState.Failed:
-                BannerText.Text = "NReader could not read notifications from Windows just now. It keeps trying. " +
-                                  "The reason is written to nreader.log in %LOCALAPPDATA%\\NReader.";
-                BannerButton.Visibility = Visibility.Collapsed;
-                Banner.Visibility = Visibility.Visible;
-                break;
-            default:
-                Banner.Visibility = Visibility.Collapsed;
-                break;
-        }
+            WatcherState.Denied =>
+                "Windows is not letting NReader read notifications, so nothing is being saved. " +
+                "Turn on notification access for desktop apps and it will start by itself.",
+            WatcherState.Failed =>
+                "NReader could not read notifications from Windows just now. It keeps trying. " +
+                "The reason is written to nreader.log in %LOCALAPPDATA%\\NReader.",
+            _ when _notSaving =>
+                "The saved history could not be opened, so it is being left untouched and nothing new is " +
+                "being saved to disk. Restarting NReader usually fixes this. The reason is in nreader.log " +
+                "in %LOCALAPPDATA%\\NReader.",
+            _ => null,
+        };
+
+        BannerText.Text = text ?? "";
+        BannerButton.Visibility = _watcherState == WatcherState.Denied ? Visibility.Visible : Visibility.Collapsed;
+        Banner.Visibility = text != null ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void OpenPrivacy_Click(object sender, RoutedEventArgs e) => _app.OpenUri("ms-settings:privacy-notifications");
@@ -447,9 +575,16 @@ public partial class FlyoutWindow : Window
         SearchBox.Focus();
     }
 
-    private void Chip_Click(object sender, RoutedEventArgs e)
+    // Reacts to the chip becoming the chosen one, not to a mouse click, so that the keyboard and
+    // screen readers can choose a chip too.
+    private void Chip_Checked(object sender, RoutedEventArgs e)
     {
         if (((FrameworkElement)sender).DataContext is not AppChip chip) return;
+
+        // Rebuilding the chips marks the current one as chosen again. Only a real change needs the list redone.
+        bool unchanged = chip.AppId == null ? _appFilter == null : SameApp(chip.AppId, _appFilter);
+        if (unchanged) return;
+
         _appFilter = chip.AppId;
         RebuildRows(keepPosition: false);
     }
@@ -534,6 +669,7 @@ public partial class FlyoutWindow : Window
             if (first >= 0)
             {
                 List.SelectedIndex = first;
+                List.ScrollIntoView(rows![first]);   // it may be scrolled out of view, and then has no row to focus
                 List.UpdateLayout();
                 (List.ItemContainerGenerator.ContainerFromIndex(first) as ListBoxItem)?.Focus();
             }

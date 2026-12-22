@@ -46,6 +46,10 @@ if (Test-Path $exe) {
 dotnet publish $project -c Release -o $installDir --nologo -v quiet
 if ($LASTEXITCODE -ne 0) { throw 'The build failed, so nothing was installed.' }
 
+# Stop a copy that is still running from somewhere else, such as an unzipped download. Only one
+# copy runs at a time, so the installed one would otherwise step aside for it.
+Start-Process $exe -ArgumentList '--exit' -Wait
+
 # Start at sign-in, showing only the tray icon.
 Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'NReader' -Value "`"$exe`" --background"
 
@@ -67,7 +71,7 @@ $entry = $null
 foreach ($attempt in 1..20) {
     Start-Sleep -Milliseconds 500
     $entry = Get-ChildItem $iconSettings -ErrorAction SilentlyContinue |
-        Where-Object { "$($_.GetValue('ExecutablePath'))" -like '*\NReader\nreader.exe' } |
+        Where-Object { "$($_.GetValue('ExecutablePath'))" -eq $exe } |
         Select-Object -First 1
     if ($entry) { break }
 }

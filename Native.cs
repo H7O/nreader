@@ -46,6 +46,67 @@ internal static class Native
     public static extern uint GetDpiForSystem();
 
     [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromPoint(POINT point, uint flags);
+
+    [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")]
+    private static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
+
+    [DllImport("shcore.dll")]
+    private static extern int GetDpiForMonitor(IntPtr monitor, int kind, out uint dpiX, out uint dpiY);
+
+    private const uint MONITOR_DEFAULTTOPRIMARY = 1;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct POINT
+    {
+        public int X;
+        public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MONITORINFO
+    {
+        public int cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
+    }
+
+    /// <summary>
+    /// The main monitor's area without the taskbar, in real pixels, as it is right now.
+    /// Empty if Windows would not say.
+    /// </summary>
+    public static RECT PrimaryWorkArea()
+    {
+        var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+        return GetMonitorInfo(MonitorFromPoint(default, MONITOR_DEFAULTTOPRIMARY), ref info) ? info.rcWork : default;
+    }
+
+    /// <summary>The main monitor's scale as it is right now, in dots per inch. 96 is 100%.</summary>
+    public static uint PrimaryDpi()
+    {
+        try
+        {
+            if (GetDpiForMonitor(MonitorFromPoint(default, MONITOR_DEFAULTTOPRIMARY), 0, out uint dpi, out _) == 0 && dpi > 0)
+                return dpi;
+        }
+        catch
+        {
+            // shcore.dll is missing on very old systems.
+        }
+        return GetDpiForSystem();
+    }
+
+    [DllImport("user32.dll")]
     public static extern IntPtr GetDC(IntPtr hwnd);
 
     [DllImport("user32.dll")]
