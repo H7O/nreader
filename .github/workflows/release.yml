@@ -1,0 +1,55 @@
+# Builds NReader and publishes a GitHub release when a version tag is pushed:
+#
+#   git tag v1.0.0
+#   git push origin v1.0.0
+#
+# Each download is one nreader.exe with the .NET runtime inside it. It is not compressed again
+# inside the .exe: the zip is about the same size either way, and a compressed .exe needs more
+# memory for as long as it runs, which matters for something that sits in the tray all day.
+#
+# The ARM version is built on an Intel/AMD machine, so it cannot be run here to test it.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+# Needed to create the release. Nothing else here writes to the repository.
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Build the downloads
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME -replace '^v', ''
+          foreach ($rid in 'win-x64', 'win-arm64') {
+            dotnet publish NReader.csproj -c Release -r $rid --self-contained true -o "publish/$rid" `
+              -p:Version=$version `
+              -p:PublishSingleFile=true `
+              -p:IncludeNativeLibrariesForSelfExtract=true `
+              -p:DebugType=none
+            if ($LASTEXITCODE -ne 0) { throw "The $rid build failed." }
+            Copy-Item LICENSE "publish/$rid"
+            Compress-Archive -Path "publish/$rid/*" -DestinationPath "nreader-$rid.zip"
+          }
+
+      - name: Publish the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create $env:GITHUB_REF_NAME nreader-win-x64.zip nreader-win-arm64.zip `
+            --title "NReader $($env:GITHUB_REF_NAME)" --generate-notes

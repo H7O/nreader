@@ -1,0 +1,19 @@
+# Build outputs
+bin/
+obj/
+publish/
+
+# IDE
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+
+# NReader's own data, in case it is ever copied here. It holds private messages.
+history.dat*
+settings.json
+nreader.log*
+
+# Local notes
+scratchpad/
