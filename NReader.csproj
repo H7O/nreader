@@ -21,11 +21,18 @@
     <AssemblyTitle>NReader</AssemblyTitle>
     <Description>Keeps the Windows notifications you missed, so you can read them from the system tray.</Description>
 
+    <!-- The tests are a project of their own in tests\, not part of the program. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);tests\**</DefaultItemExcludes>
+
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <!-- WFO0003 asks for DPI settings to move out of the manifest, which is right for Windows Forms apps but not for WPF. -->
     <NoWarn>$(NoWarn);WFO0003</NoWarn>
   </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="NReader.Tests" />
+  </ItemGroup>
 
   <ItemGroup>
     <!-- These two clash with the WPF types of the same name (Application, Color, Brush, ...). -->

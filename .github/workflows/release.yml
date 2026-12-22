@@ -32,6 +32,9 @@ jobs:
         with:
           dotnet-version: '11.0.x'
 
+      - name: Test
+        run: dotnet test tests/NReader.Tests -c Release --nologo
+
       - name: Build the downloads
         shell: pwsh
         run: |
@@ -61,6 +64,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          $notes = 'Download the zip for your PC, unzip it and run nreader.exe in the NReader folder. ' +
+            "The [README](https://github.com/$($env:GITHUB_REPOSITORY)#download) has the first-run steps."
           gh release create $env:GITHUB_REF_NAME nreader-win-x64.zip nreader-win-arm64.zip `
-            --title "NReader $($env:GITHUB_REF_NAME)" --generate-notes
+            --title "NReader $($env:GITHUB_REF_NAME)" --notes $notes --generate-notes
           if ($LASTEXITCODE -ne 0) { throw 'The release could not be created.' }

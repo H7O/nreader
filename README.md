@@ -34,7 +34,7 @@ Unzip it somewhere it can stay, then run `nreader.exe` in the `NReader` folder. 
 2. If the icon is not next to the clock, click the **^** arrow and drag it onto the taskbar.
 3. Right-click the icon and tick **Start with Windows**.
 
-NReader targets Windows 10 version 2004 and later, but it has only been tried on Windows 11.
+NReader needs Windows 11. It has not been tried on Windows 10, and .NET 11 only supports the long-term Enterprise editions of it.
 
 To update, choose **Exit** from the icon's menu and replace the folder. To remove it, untick **Start with Windows**, choose **Exit**, then delete the folder and `%LOCALAPPDATA%\NReader`.
 
@@ -83,7 +83,7 @@ Everything is in `%LOCALAPPDATA%\NReader`:
 
 | File | What it is |
 |---|---|
-| `history.dat` | The saved notifications, encrypted with Windows DPAPI so that only your account can read them |
+| `history.dat` | The saved notifications, encrypted with Windows DPAPI so that only your account can read them. `history.dat.bak` beside it is the save before the latest one, which NReader falls back to if the latest is damaged |
 | `settings.json` | Optional settings. It appears the first time you stop saving an app, or you can create it yourself |
 | `nreader.log` | Starts, stops and errors. It never contains notification text |
 
@@ -100,13 +100,16 @@ Everything is in `%LOCALAPPDATA%\NReader`:
 
 Windows has an API for reading other apps' notifications, [`UserNotificationListener`](https://learn.microsoft.com/uwp/api/windows.ui.notifications.management.usernotificationlistener). Its "a notification arrived" event fails with *Element not found* in a plain desktop program like this one. The remaining option is to ask for the whole list and compare, which is too expensive to do every second.
 
-So NReader watches something cheaper. Windows keeps its notifications in a database file that changes when one arrives. NReader checks that file's size and timestamp twice a second, and only asks for the list when they have changed.
+So NReader watches something cheaper. Windows keeps its notifications in a database file that changes when one arrives. NReader checks that file's size and timestamp twice a second, and asks for the list when they have changed. It also asks every 30 seconds regardless, in case a change was missed.
 
 ## Development
 
 ```powershell
 dotnet build
+dotnet test tests/NReader.Tests
 ```
+
+The tests cover saving and loading the history, including damaged and locked files. They use a temporary folder, never your real history.
 
 To look at the window without touching your real notifications, run the built `nreader.exe` with one of these:
 
