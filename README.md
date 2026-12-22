@@ -28,7 +28,7 @@ Get the zip for your PC from [Releases](https://github.com/H7O/nreader/releases/
 | `nreader-win-x64.zip` | Intel and AMD PCs, which is most of them |
 | `nreader-win-arm64.zip` | ARM PCs, such as Snapdragon laptops. It has not been tested on one yet |
 
-Unzip it into a folder where it can stay, then run `nreader.exe`. The first time:
+Unzip it somewhere it can stay, then run `nreader.exe` in the `NReader` folder. The first time:
 
 1. Windows may say "Windows protected your PC", because the program is not signed with a paid certificate. Choose **More info**, then **Run anyway**.
 2. If the icon is not next to the clock, click the **^** arrow and drag it onto the taskbar.
@@ -36,7 +36,7 @@ Unzip it into a folder where it can stay, then run `nreader.exe`. The first time
 
 NReader targets Windows 10 version 2004 and later, but it has only been tried on Windows 11.
 
-To update, choose **Exit** from the icon's menu and replace the file. To remove it, untick **Start with Windows**, choose **Exit**, then delete the folder and `%LOCALAPPDATA%\NReader`.
+To update, choose **Exit** from the icon's menu and replace the folder. To remove it, untick **Start with Windows**, choose **Exit**, then delete the folder and `%LOCALAPPDATA%\NReader`.
 
 ## Install from source
 

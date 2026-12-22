@@ -3,11 +3,12 @@
 #   git tag v1.0.0
 #   git push origin v1.0.0
 #
-# Each download is one nreader.exe with the .NET runtime inside it. It is not compressed again
-# inside the .exe: the zip is about the same size either way, and a compressed .exe needs more
-# memory for as long as it runs, which matters for something that sits in the tray all day.
+# Each download is a folder with nreader.exe and the .NET runtime beside it. Packing it all into one
+# .exe (PublishSingleFile) looks tidier, but with .NET 11 that .exe crashes on start: WPF cannot load
+# its DirectWriteForwarder.dll from inside it. The one single-file mode that works unpacks everything
+# into the temp folder, where a disk clean-up can remove files from under a program that runs all day.
 #
-# The ARM version is built on an Intel/AMD machine, so it cannot be run here to test it.
+# The ARM version is built on an Intel/AMD machine, so it cannot be started here to test it.
 
 name: Release
 
@@ -36,15 +37,24 @@ jobs:
         run: |
           $version = $env:GITHUB_REF_NAME -replace '^v', ''
           foreach ($rid in 'win-x64', 'win-arm64') {
-            dotnet publish NReader.csproj -c Release -r $rid --self-contained true -o "publish/$rid" `
-              -p:Version=$version `
-              -p:PublishSingleFile=true `
-              -p:IncludeNativeLibrariesForSelfExtract=true `
-              -p:DebugType=none
+            dotnet publish NReader.csproj -c Release -r $rid --self-contained true `
+              -o "publish/$rid/NReader" -p:Version=$version -p:DebugType=none
             if ($LASTEXITCODE -ne 0) { throw "The $rid build failed." }
-            Copy-Item LICENSE "publish/$rid"
-            Compress-Archive -Path "publish/$rid/*" -DestinationPath "nreader-$rid.zip"
+            Copy-Item LICENSE "publish/$rid/NReader"
+            Compress-Archive -Path "publish/$rid/NReader" -DestinationPath "nreader-$rid.zip"
           }
+
+      # A build that succeeds can still crash on start, so start it. This shows made-up messages,
+      # saves a picture of the window and quits.
+      - name: Check that it starts
+        shell: pwsh
+        run: |
+          $picture = Join-Path $env:RUNNER_TEMP 'window.png'
+          $app = Start-Process publish/win-x64/NReader/nreader.exe -ArgumentList "--screenshot `"$picture`"" -PassThru
+          if (-not $app.WaitForExit(60000)) { $app.Kill(); throw 'It did not finish within a minute.' }
+          if ($app.ExitCode -ne 0) { throw "It crashed with exit code $($app.ExitCode)." }
+          if (-not (Test-Path $picture)) { throw 'It ran, but could not draw its window.' }
+          "It started and drew its window ($((Get-Item $picture).Length) bytes)."
 
       - name: Publish the release
         shell: pwsh
@@ -53,3 +63,4 @@ jobs:
         run: |
           gh release create $env:GITHUB_REF_NAME nreader-win-x64.zip nreader-win-arm64.zip `
             --title "NReader $($env:GITHUB_REF_NAME)" --generate-notes
+          if ($LASTEXITCODE -ne 0) { throw 'The release could not be created.' }
