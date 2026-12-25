@@ -16,7 +16,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
 
-    <Version>1.0.0</Version>
+    <Version>1.0.1</Version>
     <Product>NReader</Product>
     <AssemblyTitle>NReader</AssemblyTitle>
     <Description>Keeps the Windows notifications you missed, so you can read them from the system tray.</Description>

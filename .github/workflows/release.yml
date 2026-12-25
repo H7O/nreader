@@ -43,7 +43,7 @@ jobs:
             dotnet publish NReader.csproj -c Release -r $rid --self-contained true `
               -o "publish/$rid/NReader" -p:Version=$version -p:DebugType=none
             if ($LASTEXITCODE -ne 0) { throw "The $rid build failed." }
-            Copy-Item LICENSE "publish/$rid/NReader"
+            Copy-Item LICENSE, install.ps1, uninstall.ps1 "publish/$rid/NReader"
             Compress-Archive -Path "publish/$rid/NReader" -DestinationPath "nreader-$rid.zip"
           }
 

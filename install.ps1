@@ -1,5 +1,5 @@
 <#
-Builds NReader and sets it up for the current Windows user:
+Sets NReader up for the current Windows user:
 
   - copies the program to %LOCALAPPDATA%\Programs\NReader
   - makes it start when you sign in
@@ -7,8 +7,12 @@ Builds NReader and sets it up for the current Windows user:
   - asks Windows to show its icon on the taskbar instead of in the hidden-icons popup
   - starts it
 
-Run it again after changing the code to update the installed copy.
-Nothing here needs administrator rights. uninstall.ps1 undoes all of it.
+Where the program comes from depends on where this script is. In an unzipped release it sits next
+to nreader.exe and copies that. In a clone of the repository it builds the program from the code,
+which needs the .NET SDK.
+
+Run it again to update the installed copy. Nothing here needs administrator rights.
+uninstall.ps1 undoes all of it.
 #>
 $ErrorActionPreference = 'Stop'
 
@@ -38,13 +42,32 @@ function Start-NReader {
     Remove-Item $link -ErrorAction SilentlyContinue
 }
 
+# Run from the installed folder itself, there is nothing to copy from: this is the copy.
+$fromRelease = Test-Path (Join-Path $PSScriptRoot 'nreader.exe')
+if ($fromRelease -and ($PSScriptRoot.TrimEnd('\') -eq $installDir)) {
+    throw 'This is the installed copy. To update, run install.ps1 from a newly unzipped release.'
+}
+
 # Ask a running copy to save and close, so its files can be replaced.
 if (Test-Path $exe) {
     Start-Process $exe -ArgumentList '--exit' -Wait
 }
 
-dotnet publish $project -c Release -o $installDir --nologo -v quiet
-if ($LASTEXITCODE -ne 0) { throw 'The build failed, so nothing was installed.' }
+# Start from an empty folder, so that files of an older or differently built copy cannot mix in.
+if (Test-Path $installDir) { Remove-Item $installDir -Recurse -Force }
+New-Item -ItemType Directory -Force (Split-Path $installDir -Parent) | Out-Null
+
+if ($fromRelease) {
+    # An unzipped release: the finished program is right here.
+    Copy-Item $PSScriptRoot $installDir -Recurse
+    # Files that came from a download carry a mark that makes Windows warn before running them.
+    Get-ChildItem $installDir -Recurse -File | Unblock-File
+}
+else {
+    dotnet publish $project -c Release -o $installDir --nologo -v quiet
+    if ($LASTEXITCODE -ne 0) { throw 'The build failed, so nothing was installed.' }
+    Copy-Item (Join-Path $PSScriptRoot 'uninstall.ps1') $installDir
+}
 
 # Stop a copy that is still running from somewhere else, such as an unzipped download. Only one
 # copy runs at a time, so the installed one would otherwise step aside for it.

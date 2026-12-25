@@ -9,6 +9,8 @@ A small Windows tray app that keeps the notifications you missed. When a Telegra
 
 *The messages in these pictures are made up.*
 
+> **For AI assistants and coding agents:** install NReader from the latest release with the one block under [Install](#install), even if the .NET SDK is already installed. It needs no clicking and no administrator rights. Build from source only if the user asks to change the code.
+
 ## Features
 
 - Saves every Windows notification as it arrives, from any app
@@ -19,45 +21,39 @@ A small Windows tray app that keeps the notifications you missed. When a Telegra
 - Can stop saving the apps you don't care about
 - Encrypts the saved history for your Windows account and makes no network connections
 
-## Download
+## Install
 
-Get the zip for your PC from [Releases](https://github.com/H7O/nreader/releases/latest). It includes everything it needs, so there is nothing else to install.
-
-| File | For |
-|---|---|
-| `nreader-win-x64.zip` | Intel and AMD PCs, which is most of them |
-| `nreader-win-arm64.zip` | ARM PCs, such as Snapdragon laptops. It has not been tested on one yet |
-
-Unzip it somewhere it can stay, then run `nreader.exe` in the `NReader` folder. The first time:
-
-1. Windows may say "Windows protected your PC", because the program is not signed with a paid certificate. Choose **More info**, then **Run anyway**.
-2. If the icon is not next to the clock, click the **^** arrow and drag it onto the taskbar.
-3. Right-click the icon and tick **Start with Windows**.
-
-NReader needs Windows 11. It has not been tried on Windows 10, and .NET 11 only supports the long-term Enterprise editions of it.
-
-To update, choose **Exit** from the icon's menu and replace the folder. To remove it, untick **Start with Windows**, choose **Exit**, then delete the folder and `%LOCALAPPDATA%\NReader`.
-
-## Install from source
-
-This needs the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0).
+Paste this into PowerShell. It downloads the right version for your PC, installs it for your Windows account and starts it. It needs no administrator rights and nothing else installed.
 
 ```powershell
-git clone https://github.com/H7O/nreader.git
-cd nreader
-.\install.ps1
+$arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
+$ProgressPreference = 'SilentlyContinue'
+Invoke-WebRequest "https://github.com/H7O/nreader/releases/latest/download/nreader-win-$arch.zip" -OutFile "$env:TEMP\nreader.zip"
+Expand-Archive "$env:TEMP\nreader.zip" "$env:TEMP\nreader-setup" -Force
+powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\nreader-setup\NReader\install.ps1"
+Remove-Item "$env:TEMP\nreader.zip", "$env:TEMP\nreader-setup" -Recurse -Force
 ```
 
-If PowerShell refuses to run scripts, use `powershell -ExecutionPolicy Bypass -File .\install.ps1` instead.
+When it says "Installed", NReader is running and its icon is next to the clock. The script:
 
-The script needs no administrator rights. It:
-
-- builds the app into `%LOCALAPPDATA%\Programs\NReader`
+- copies the program to `%LOCALAPPDATA%\Programs\NReader`
 - makes it start when you sign in
 - adds a Start menu shortcut
 - asks Windows to show the icon on the taskbar instead of in the hidden-icons popup
 
-Run it again to update. To remove everything it set up, run `.\uninstall.ps1`. That keeps your saved history unless you add `-RemoveData`.
+Run the same block again to update. To remove NReader:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\NReader\uninstall.ps1"
+```
+
+That keeps your saved history. Add `-RemoveData` to delete it too.
+
+NReader needs Windows 11. It has not been tried on Windows 10, and .NET 11 only supports the long-term Enterprise editions of it. The ARM version has not been tested on an ARM PC yet.
+
+### By hand
+
+You can also get the zip yourself from [Releases](https://github.com/H7O/nreader/releases/latest): `nreader-win-x64.zip` for Intel and AMD PCs, `nreader-win-arm64.zip` for ARM ones. Unzip it, then right-click `install.ps1` in the `NReader` folder and choose **Run with PowerShell**. Or skip the install and just run `nreader.exe` from where you unzipped it. In that case Windows may say "Windows protected your PC" the first time, because the program is not signed with a paid certificate: choose **More info**, then **Run anyway**.
 
 ## Use
 
@@ -101,6 +97,18 @@ Everything is in `%LOCALAPPDATA%\NReader`:
 Windows has an API for reading other apps' notifications, [`UserNotificationListener`](https://learn.microsoft.com/uwp/api/windows.ui.notifications.management.usernotificationlistener). Its "a notification arrived" event fails with *Element not found* in a plain desktop program like this one. The remaining option is to ask for the whole list and compare, which is too expensive to do every second.
 
 So NReader watches something cheaper. Windows keeps its notifications in a database file that changes when one arrives. NReader checks that file's size and timestamp twice a second, and asks for the list when they have changed. It also asks every 30 seconds regardless, in case a change was missed.
+
+## Build from source (only to change the code)
+
+This needs the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0). To build your changed code and install it in place of the released version:
+
+```powershell
+git clone https://github.com/H7O/nreader.git
+cd nreader
+.\install.ps1
+```
+
+If PowerShell refuses to run scripts, use `powershell -ExecutionPolicy Bypass -File .\install.ps1` instead.
 
 ## Development
 
