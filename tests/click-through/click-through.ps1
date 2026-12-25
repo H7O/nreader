@@ -206,11 +206,21 @@ function Open-RowMenu([string]$titleText) {
     # the list's title, where a stray click does nothing, and put it back as soon as the menu is up.
     $was = New-Object 'W.U+POINT'; [void][W.U]::GetCursorPos([ref]$was)
     $r = New-Object 'W.U+RECT'; [void][W.U]::GetWindowRect($script:hwnd, [ref]$r)
-    [void][W.U]::SetCursorPos($r.L + 150, $r.T + 22)
+    $parkX = $r.L + 150; $parkY = $r.T + 22
     try {
-        Start-Sleep -Milliseconds 150
-        Send-RightClick $row
-        return (Wait-Until { (Get-MenuNames).Count -ge 5 })
+        foreach ($attempt in 1..5) {
+            [void][W.U]::SetCursorPos($parkX, $parkY)
+            Start-Sleep -Milliseconds 250
+
+            # The pointer does not always stay where it was put. Over remote desktop the far end
+            # can move it straight back, and so can a hand on the mouse. Then park it again.
+            $now = New-Object 'W.U+POINT'; [void][W.U]::GetCursorPos([ref]$now)
+            if ([Math]::Abs($now.X - $parkX) -gt 3 -or [Math]::Abs($now.Y - $parkY) -gt 3) { continue }
+
+            Send-RightClick $row
+            if (Wait-Until { (Get-MenuNames).Count -ge 5 } 1200) { return $true }
+        }
+        return $false
     }
     finally { [void][W.U]::SetCursorPos($was.X, $was.Y) }
 }
